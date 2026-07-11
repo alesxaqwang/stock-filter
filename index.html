@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>涨停板 · 历史高位回撤分析</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #1a1d27;
+    --border: #2a2d3a;
+    --text: #e1e4ed;
+    --text-muted: #8b8fa3;
+    --green: #26a69a;
+    --red: #ef5350;
+    --yellow: #ffb74d;
+    --orange: #ff8a65;
+    --accent: #5c6bc0;
+    --up: #ef5350;
+    --down: #26a69a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+  .container { max-width: 1400px; margin: 0 auto; padding: 20px 24px; }
+
+  /* Header */
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 0; border-bottom: 1px solid var(--border); margin-bottom: 20px;
+  }
+  .header h1 { font-size: 22px; font-weight: 700; color: #fff; }
+  .header h1 span { color: var(--red); }
+  .header-right { display: flex; align-items: center; gap: 12px; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .status-dot.live { background: #4caf50; animation: pulse 2s infinite; }
+  .status-dot.stale { background: #ff9800; }
+  .status-text { font-size: 12px; color: var(--text-muted); }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* Controls */
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .btn {
+    padding: 8px 18px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); cursor: pointer;
+    font-size: 13px; font-weight: 500; transition: all 0.2s;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); color: #fff; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { opacity: 0.88; }
+  .toggle { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--text-muted); }
+  .toggle input { display: none; }
+  .toggle-track {
+    width: 38px; height: 20px; border-radius: 10px; background: #3a3d4a;
+    position: relative; transition: background 0.2s;
+  }
+  .toggle-track::after {
+    content: ''; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; position: absolute; top: 2px; left: 2px;
+    transition: transform 0.2s;
+  }
+  .toggle input:checked + .toggle-track { background: var(--accent); }
+  .toggle input:checked + .toggle-track::after { transform: translateX(18px); }
+
+  /* Summary Cards */
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 20px;
+  }
+  .card .label { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .card .value { font-size: 28px; font-weight: 700; color: #fff; }
+  .card .sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+  /* Table */
+  .table-wrap {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden;
+  }
+  .table-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+  }
+  .table-header h2 { font-size: 15px; font-weight: 600; }
+  .table-header .count { font-size: 12px; color: var(--text-muted); }
+  table { width: 100%; border-collapse: collapse; }
+  thead th {
+    text-align: left; font-size: 11px; font-weight: 600; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: 0.3px; padding: 10px 14px;
+    border-bottom: 1px solid var(--border); background: rgba(0,0,0,0.2);
+    white-space: nowrap; position: sticky; top: 0;
+  }
+  thead th.sortable { cursor: pointer; user-select: none; }
+  thead th.sortable:hover { color: #fff; }
+  thead th .sort-arrow { margin-left: 3px; font-size: 10px; }
+  tbody td { padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,0.04); font-size: 13px; white-space: nowrap; }
+  tbody tr { transition: background 0.15s; }
+  tbody tr:hover { background: rgba(255,255,255,0.03); }
+  tbody tr.loading-row { opacity: 0.5; }
+  .code { color: var(--text-muted); font-family: 'SF Mono', 'Consolas', monospace; font-size: 12px; }
+  .name { font-weight: 500; }
+  .pct-up { color: var(--up); font-weight: 600; }
+  .tag {
+    display: inline-block; padding: 2px 8px; border-radius: 4px;
+    font-size: 11px; font-weight: 600;
+  }
+  .tag-10 { background: rgba(239,83,80,0.15); color: #ef5350; }
+  .tag-20 { background: rgba(255,138,101,0.15); color: #ff8a65; }
+
+  /* Drawdown bar */
+  .dd-cell { min-width: 120px; }
+  .dd-bar-wrap { display: flex; align-items: center; gap: 8px; }
+  .dd-bar {
+    flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.08);
+    overflow: hidden; min-width: 60px;
+  }
+  .dd-bar-fill { height: 100%; border-radius: 3px; transition: width 0.4s ease; }
+  .dd-bar-fill.low { background: var(--green); }
+  .dd-bar-fill.mid { background: var(--yellow); }
+  .dd-bar-fill.high { background: var(--orange); }
+  .dd-bar-fill.deep { background: var(--red); }
+  .dd-pct { font-weight: 600; font-size: 13px; min-width: 52px; text-align: right; }
+  .dd-pct.low { color: var(--green); }
+  .dd-pct.mid { color: var(--yellow); }
+  .dd-pct.high { color: var(--orange); }
+  .dd-pct.deep { color: var(--red); }
+
+  .loading-spinner {
+    display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.15);
+    border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
+  .empty-state .icon { font-size: 48px; margin-bottom: 12px; }
+  .empty-state p { font-size: 14px; }
+
+  .err-msg {
+    background: rgba(239,83,80,0.1); border: 1px solid rgba(239,83,80,0.25);
+    border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px;
+    color: #ef5350; display: none;
+  }
+
+  .footer { text-align: center; padding: 20px; color: var(--text-muted); font-size: 11px; }
+
+  @media (max-width: 768px) {
+    .container { padding: 12px; }
+    table { font-size: 12px; }
+    thead th, tbody td { padding: 8px 6px; }
+    .dd-bar { min-width: 40px; }
+  }
+
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>涨停板<span>·</span>历史高位回撤分析</h1>
+    <div class="header-right">
+      <span class="status-dot" id="statusDot"></span>
+      <span class="status-text" id="statusText">加载中...</span>
+      <span style="color:var(--text-muted);font-size:12px" id="updateTime"></span>
+    </div>
+  </div>
+
+  <div class="controls">
+    <input type="date" id="datePicker" onchange="onDateChange()" style="padding:7px 12px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:13px;font-family:inherit;outline:none;">
+    <button class="btn primary" onclick="refresh()" id="refreshBtn">刷新数据</button>
+    <button class="btn" onclick="location.href='/filter.html'" style="border-color:var(--yellow);color:var(--yellow)">🔍 筛选股票</button>
+    <label class="toggle">
+      <input type="checkbox" id="autoRefresh" onchange="toggleAutoRefresh()">
+      <span class="toggle-track"></span> 自动刷新 (30s)
+    </label>
+  </div>
+
+  <div class="err-msg" id="errMsg"></div>
+
+  <div class="summary" id="summary"></div>
+
+  <div class="table-wrap">
+    <div class="table-header">
+      <h2>涨停股票列表</h2>
+      <span class="count" id="tableCount"></span>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead>
+          <tr>
+            <th>代码</th>
+            <th>名称</th>
+            <th class="sortable" onclick="sortTable('price')">现价</th>
+            <th class="sortable" onclick="sortTable('pct')">涨幅</th>
+            <th>涨停类型</th>
+            <th class="sortable" onclick="sortTable('high')">2026最高</th>
+            <th class="sortable" onclick="sortTable('highDate')">最高日期</th>
+            <th class="sortable" onclick="sortTable('dd')">回撤%(距高)</th>
+            <th>距高(天)</th>
+            <th class="sortable" onclick="sortTable('low')">2026最低</th>
+            <th>最低日期</th>
+            <th class="sortable" onclick="sortTable('rbd')">反弹%(距低)</th>
+            <th>距低(天)</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+    <div class="empty-state" id="emptyState" style="display:none">
+      <div class="icon">📊</div>
+      <p id="emptyText">暂无涨停数据</p>
+    </div>
+  </div>
+
+  <div class="footer">涨停数据：东方财富 · K线数据：新浪财经 (本地代理) · 2026年以来（前复权）· 回撤% = (2026最高 − 现价) ÷ 2026最高 · 反弹% = (现价 − 2026最低) ÷ 2026最低</div>
+</div>
+
+<script>
+// ──────────────────────────────────────
+// 常量 & 状态
+// ──────────────────────────────────────
+const API_KLINE = '/api/kline/';
+const BATCH_SIZE = 8;
+const TIMEOUT = 12000;
+
+let stocks = [];
+let sortField = 'dd';
+let sortAsc = false;
+let autoRefreshTimer = null;
+let loadingHistorical = false;
+
+// ──────────────────────────────────────
+// 工具函数
+// ──────────────────────────────────────
+function getLimitPct(code) {
+  const c = String(code);
+  // 创业板 (30xxxx), 科创板 (688xxx) → 20%
+  if (c.startsWith('30') || c.startsWith('688')) return 20;
+  // 北交所 (8xxxxx, 4xxxxx) → 30%
+  if (c.startsWith('8') || c.startsWith('4')) return 30;
+  return 10;
+}
+
+function getLimitThreshold(code) {
+  const lp = getLimitPct(code);
+  if (lp === 20) return 19.5;
+  if (lp === 30) return 29.5;
+  return 9.5;
+}
+
+function fmtNum(n, decimals) {
+  if (n == null || isNaN(n)) return '--';
+  decimals = (decimals == null) ? 2 : decimals;
+  return Number(n).toFixed(decimals);
+}
+
+function fmtPct(n) {
+  if (n == null || isNaN(n)) return '--';
+  return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+}
+
+function getDrawdownClass(dd) {
+  if (dd < 20) return 'low';
+  if (dd < 40) return 'mid';
+  if (dd < 60) return 'high';
+  return 'deep';
+}
+
+function getDrawdownColor(dd) {
+  if (dd < 20) return 'var(--green)';
+  if (dd < 40) return 'var(--yellow)';
+  if (dd < 60) return 'var(--orange)';
+  return 'var(--red)';
+}
+
+// ──────────────────────────────────────
+// API 调用
+// ──────────────────────────────────────
+async function fetchJSON(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || TIMEOUT);
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.json();
+  } catch (e) {
+    clearTimeout(timer);
+    throw e;
+  }
+}
+
+async function fetchLimitUpStocks(dateStr) {
+  // dateStr: YYYY-MM-DD → YYYYMMDD
+  const dateNum = dateStr.replace(/-/g, '');
+  const url = `/api/ztpool/${dateNum}?_=${Date.now()}`;
+  const data = await fetchJSON(url);
+  if (!data || !data.data || !data.data.pool) throw new Error('API 返回数据异常');
+  // 映射到统一格式: c→code, n→name, p/1000→price, zdp→pct
+  return data.data.pool.map(item => ({
+    code: item.c,
+    name: item.n,
+    price: item.p / 1000,
+    pct: item.zdp,
+  }));
+}
+
+async function fetchKlineData(code) {
+  // 通过本地代理转发到新浪财经 API，绕过 CORS
+  const url = `${API_KLINE}${code}?_=${Date.now()}`;
+  const data = await fetchJSON(url);
+  if (!data || !data.klines || data.klines.length === 0) return null;
+  return data.klines;  // 已是 ["date,open,close,high,low,volume", ...] 格式
+}
+
+// ──────────────────────────────────────
+// 数据处理
+// ──────────────────────────────────────
+function analyze2026Range(klines, currentPrice) {
+  // 从2026年以来的K线中找出最高价和最低价
+  let yearHigh = -Infinity, yearHighDate = '';
+  let yearLow = Infinity, yearLowDate = '';
+
+  for (const line of klines) {
+    const parts = line.split(',');
+    if (parts.length < 5) continue;
+    const date = parts[0];
+    if (date < '2026-01-01') continue; // 只取2026年数据
+    const high = parseFloat(parts[3]);
+    const low = parseFloat(parts[4]);
+
+    if (!isNaN(high) && high > yearHigh) { yearHigh = high; yearHighDate = date; }
+    if (!isNaN(low) && low < yearLow) { yearLow = low; yearLowDate = date; }
+  }
+
+  if (yearHigh <= 0 || yearLow === Infinity) return null;
+
+  const drawdownPct = ((yearHigh - currentPrice) / yearHigh) * 100;   // 距2026高点的回撤
+  const reboundPct = ((currentPrice - yearLow) / yearLow) * 100;       // 距2026低点的反弹
+
+  const daysFromHigh = yearHighDate ? Math.floor((Date.now() - new Date(yearHighDate).getTime()) / 86400000) : null;
+  const daysFromLow = yearLowDate ? Math.floor((Date.now() - new Date(yearLowDate).getTime()) / 86400000) : null;
+
+  return { yearHigh, yearHighDate, drawdownPct, daysFromHigh, yearLow, yearLowDate, reboundPct, daysFromLow };
+}
+
+// ──────────────────────────────────────
+// 渲染
+// ──────────────────────────────────────
+function renderSummary() {
+  const total = stocks.length;
+  const withData = stocks.filter(s => s.drawdownPct != null);
+  const mainBoard = stocks.filter(s => String(s.code).startsWith('60') || String(s.code).startsWith('00'));
+  const growth = stocks.filter(s => String(s.code).startsWith('30') || String(s.code).startsWith('688'));
+  const avgDD = withData.length > 0
+    ? withData.reduce((a, s) => a + s.drawdownPct, 0) / withData.length
+    : null;
+  const avgRebound = withData.length > 0
+    ? withData.reduce((a, s) => a + s.reboundPct, 0) / withData.length
+    : null;
+  const deepCount = withData.filter(s => s.drawdownPct > 50).length;
+
+  document.getElementById('summary').innerHTML = `
+    <div class="card">
+      <div class="label">涨停总数</div>
+      <div class="value">${total}</div>
+      <div class="sub">${withData.length} 只已计算2026数据</div>
+    </div>
+    <div class="card">
+      <div class="label">主板 / 创业板+科创</div>
+      <div class="value">${mainBoard.length}<span style="font-size:16px;color:var(--text-muted)"> / </span>${growth.length}</div>
+      <div class="sub">10%板 / 20%板</div>
+    </div>
+    <div class="card">
+      <div class="label">2026 平均回撤(距高点)</div>
+      <div class="value" style="color:${avgDD != null ? getDrawdownColor(avgDD) : 'var(--text-muted)'}">${avgDD != null ? fmtNum(avgDD, 1) + '%' : '--'}</div>
+      <div class="sub">${deepCount} 只回撤超 50%</div>
+    </div>
+    <div class="card">
+      <div class="label">2026 平均反弹(距低点)</div>
+      <div class="value" style="color:${avgRebound != null ? (avgRebound > 0 ? 'var(--red)' : 'var(--green)') : 'var(--text-muted)'}">${avgRebound != null ? (avgRebound > 0 ? '+' : '') + fmtNum(avgRebound, 1) + '%' : '--'}</div>
+      <div class="sub">从2026最低点的涨幅</div>
+    </div>
+  `;
+}
+
+function renderRow(s) {
+  const ddClass = s.drawdownPct != null ? getDrawdownClass(s.drawdownPct) : '';
+  const ddPct = s.drawdownPct != null ? fmtNum(s.drawdownPct, 1) : null;
+  const rbdPct = s.reboundPct != null ? fmtNum(s.reboundPct, 1) : null;
+  const loading = s._loading && s.drawdownPct == null;
+
+  function cell(v, fmt) {
+    if (v != null) return fmt ? fmt(v) : v;
+    if (loading) return '<span class="loading-spinner"></span>';
+    return '<span style="color:var(--text-muted)">--</span>';
+  }
+
+  return `
+    <tr class="${loading ? 'loading-row' : ''}">
+      <td><span class="code">${s.code}</span></td>
+      <td><span class="name">${s.name}</span></td>
+      <td>${fmtNum(s.price)}</td>
+      <td><span class="pct-up">${fmtPct(s.pct)}</span></td>
+      <td><span class="tag ${getLimitPct(s.code) >= 20 ? 'tag-20' : 'tag-10'}">${getLimitPct(s.code)}%板</span></td>
+      <td>${cell(s.yearHigh, fmtNum)}</td>
+      <td>${cell(s.yearHighDate)}</td>
+      <td class="dd-cell">
+        ${ddPct != null ? `
+          <div class="dd-bar-wrap">
+            <div class="dd-bar"><div class="dd-bar-fill ${ddClass}" style="width:${Math.min(s.drawdownPct, 100)}%"></div></div>
+            <span class="dd-pct ${ddClass}">${ddPct}%</span>
+          </div>
+        ` : cell(null)}
+      </td>
+      <td>${cell(s.daysFromHigh, v => v + '天')}</td>
+      <td>${cell(s.yearLow, fmtNum)}</td>
+      <td>${cell(s.yearLowDate)}</td>
+      <td><span style="color:${s.reboundPct != null ? (s.reboundPct > 0 ? 'var(--red)' : 'var(--green)') : 'var(--text-muted)'};font-weight:600">${rbdPct != null ? (s.reboundPct > 0 ? '+' : '') + rbdPct + '%' : (loading ? '<span class="loading-spinner"></span>' : '--')}</span></td>
+      <td>${cell(s.daysFromLow, v => v + '天')}</td>
+    </tr>
+  `;
+}
+
+function renderTable() {
+  const tbody = document.getElementById('tableBody');
+  const empty = document.getElementById('emptyState');
+
+  if (stocks.length === 0) {
+    tbody.innerHTML = '';
+    empty.style.display = 'block';
+    document.getElementById('emptyText').textContent = '暂无涨停数据（非交易日或无涨停股票）';
+    return;
+  }
+  empty.style.display = 'none';
+
+  // 排序
+  const sorted = [...stocks];
+  sorted.sort((a, b) => {
+    let va, vb;
+    switch (sortField) {
+      case 'price': va = a.price || 0; vb = b.price || 0; break;
+      case 'pct': va = a.pct || 0; vb = b.pct || 0; break;
+      case 'high': va = a.yearHigh || 0; vb = b.yearHigh || 0; break;
+      case 'low': va = a.yearLow || 0; vb = b.yearLow || 0; break;
+      case 'highDate': va = a.yearHighDate || ''; vb = b.yearHighDate || ''; break;
+      case 'dd': va = a.drawdownPct != null ? a.drawdownPct : -999; vb = b.drawdownPct != null ? b.drawdownPct : -999; break;
+      case 'rbd': va = a.reboundPct != null ? a.reboundPct : -999; vb = b.reboundPct != null ? b.reboundPct : -999; break;
+      default: va = 0; vb = 0;
+    }
+    return sortAsc ? va - vb : vb - va;
+  });
+
+  tbody.innerHTML = sorted.map(renderRow).join('');
+  document.getElementById('tableCount').textContent = `共 ${stocks.length} 只涨停股`;
+}
+
+function renderAll() {
+  renderSummary();
+  renderTable();
+}
+
+// ──────────────────────────────────────
+// 渐进式加载历史数据
+// ──────────────────────────────────────
+async function loadHistoricalData() {
+  if (loadingHistorical) return;
+  loadingHistorical = true;
+
+  const pending = stocks.filter(s => s.drawdownPct == null && !s._loading);
+  if (pending.length === 0) { loadingHistorical = false; return; }
+
+  for (let i = 0; i < pending.length; i += BATCH_SIZE) {
+    const batch = pending.slice(i, i + BATCH_SIZE);
+    batch.forEach(s => { s._loading = true; });
+    renderAll();
+
+    const results = await Promise.allSettled(
+      batch.map(async (s) => {
+        const klines = await fetchKlineData(s.code);
+        if (!klines || klines.length === 0) throw new Error('无K线数据');
+        const result = analyze2026Range(klines, s.price);
+        if (!result) throw new Error('无法计算2026高低位');
+        return result;
+      })
+    );
+
+    batch.forEach((s, idx) => {
+      s._loading = false;
+      if (results[idx].status === 'fulfilled') {
+        const r = results[idx].value;
+        s.yearHigh = r.yearHigh;
+        s.yearHighDate = r.yearHighDate;
+        s.drawdownPct = r.drawdownPct;
+        s.daysFromHigh = r.daysFromHigh;
+        s.yearLow = r.yearLow;
+        s.yearLowDate = r.yearLowDate;
+        s.reboundPct = r.reboundPct;
+        s.daysFromLow = r.daysFromLow;
+      }
+    });
+
+    renderAll();
+  }
+
+  loadingHistorical = false;
+  updateStatus('live', '数据已更新');
+}
+
+// ──────────────────────────────────────
+// 排序
+// ──────────────────────────────────────
+function sortTable(field) {
+  if (sortField === field) {
+    sortAsc = !sortAsc;
+  } else {
+    sortField = field;
+    sortAsc = (field === 'dd'); // 回撤默认降序(大的在前)
+  }
+  renderTable();
+}
+
+// ──────────────────────────────────────
+// 状态 & 刷新
+// ──────────────────────────────────────
+function updateStatus(state, text) {
+  const dot = document.getElementById('statusDot');
+  dot.className = 'status-dot ' + state;
+  document.getElementById('statusText').textContent = text;
+  document.getElementById('updateTime').textContent = new Date().toLocaleTimeString('zh-CN');
+}
+
+function showError(msg) {
+  const el = document.getElementById('errMsg');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 6000);
+}
+
+async function refresh() {
+  document.getElementById('refreshBtn').disabled = true;
+  document.getElementById('refreshBtn').textContent = '加载中...';
+  updateStatus('stale', '正在获取涨停数据...');
+  document.getElementById('errMsg').style.display = 'none';
+
+  try {
+    const dateStr = document.getElementById('datePicker').value;
+    const rawList = await fetchLimitUpStocks(dateStr);
+    stocks = rawList
+      .filter(item => {
+        const pct = item.pct;
+        const threshold = getLimitThreshold(item.code);
+        return pct != null && pct >= threshold;
+      })
+      .map(item => ({
+        code: item.code,
+        name: item.name,
+        price: item.price,
+        pct: item.pct,
+        yearHigh: null,
+        yearHighDate: null,
+        drawdownPct: null,
+        daysFromHigh: null,
+        yearLow: null,
+        yearLowDate: null,
+        reboundPct: null,
+        daysFromLow: null,
+        _loading: false,
+      }));
+
+    renderAll();
+
+    if (stocks.length === 0) {
+      updateStatus('stale', '该日期暂无涨停数据');
+    } else {
+      updateStatus('stale', `找到 ${stocks.length} 只涨停股，正在加载历史数据...`);
+      loadHistoricalData();
+    }
+  } catch (e) {
+    updateStatus('stale', '数据加载失败');
+    showError('获取数据失败: ' + e.message + '。请检查网络或稍后重试。');
+    stocks = [];
+    renderAll();
+  }
+
+  document.getElementById('refreshBtn').disabled = false;
+  document.getElementById('refreshBtn').textContent = '刷新数据';
+}
+
+function onDateChange() {
+  refresh();
+}
+
+function toggleAutoRefresh() {
+  const checked = document.getElementById('autoRefresh').checked;
+  if (checked) {
+    autoRefreshTimer = setInterval(refresh, 30000);
+  } else {
+    clearInterval(autoRefreshTimer);
+    autoRefreshTimer = null;
+  }
+}
+
+// ──────────────────────────────────────
+// 启动
+// ──────────────────────────────────────
+document.getElementById('datePicker').value = new Date().toISOString().split('T')[0];
+refresh();
+</script>
+
+</body>
+</html>

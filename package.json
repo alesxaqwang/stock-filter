@@ -1,0 +1,12 @@
+{
+  "name": "stock-filter",
+  "version": "1.0.0",
+  "description": "A股涨停分析 & 多条件筛选器",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
